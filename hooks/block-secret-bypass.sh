@@ -13,9 +13,14 @@ cmd="$(jq -r '.tool_input.command // empty')"
 # Only where the tool is the command being run, so mentions inside strings pass.
 # Backtick substitution is deliberately not a command position: markdown in
 # commit messages and PR bodies uses backticks constantly.
-at_cmd='(^|[;&|(]|\$\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(sudo[[:space:]]+|exec[[:space:]]+|command[[:space:]]+)*([^[:space:];&|]*/)?'
+assign='[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*'
+dir='([^[:space:];&|]*/)?'
+opts='([[:space:]]+(-[ugCnPIL][[:space:]]+[^[:space:]]+|-[^[:space:]]*))*'
+wrapper="${dir}(sudo|exec|command|env|nohup|time|nice|xargs|rtk([[:space:]]+proxy)?)$opts"
+shell_c="(^|[[:space:];&|(/])(ba|z|da|k)?sh[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[a-z]*c[[:space:]]+[\"']?"
+at_cmd="(^|[;&|(]|\\\$\\(|$shell_c)[[:space:]]*(($assign|$wrapper)[[:space:]]+)*$dir"
 reason=""
-if grep -qE "${at_cmd}sops[[:space:]]+([^;&|]*[[:space:]])?(-d|--decrypt|decrypt|edit|exec-env|exec-file)([[:space:]]|$)" <<<"$cmd"; then
+if grep -qE "${at_cmd}sops[[:space:]]+([^;&|]*[[:space:]])?(-d|--decrypt|decrypt|edit|exec-env|exec-file)([[:space:]\"')]|$)" <<<"$cmd"; then
   reason="sops decrypt prints every secret in the vault"
 elif grep -qE '\$\{?SOPS_AGE_KEY|/Library/AgentSecretBroker/(key|state)|sops/age/keys\.txt' <<<"$cmd"; then
   reason="that touches a master decryption key"

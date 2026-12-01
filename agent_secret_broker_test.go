@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -84,5 +86,51 @@ func TestRepoSlug(t *testing.T) {
 		if got := repoSlug(in); got != want {
 			t.Errorf("%s: got %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestRedactorOverlappingSecrets(t *testing.T) {
+	values := map[string]string{"short": "tok-", "long": "tok-SUPER", "overlap": "PERSONAL", "repeat": "aaaa"}
+	for in, want := range map[string]string{
+		"x tok-SUPER y":    "x ***long*** y",
+		"x tok-other y":    "x ***short***other y",
+		"x tok-SUPERSONAL": "x ***long***",
+		"aaaaaa b":         "***repeat*** b",
+		"tok-SUPE":         "***short***SUPE",
+		"tok-tok-":         "***short******short***",
+	} {
+		for size := 1; size <= len(in); size++ {
+			var out bytes.Buffer
+			r := newRedactor(&out, values)
+			for i := 0; i < len(in); i += size {
+				r.Write([]byte(in[i:min(i+size, len(in))]))
+			}
+			r.Flush()
+			if out.String() != want {
+				t.Errorf("%q in chunks of %d: got %q want %q", in, size, out.String(), want)
+			}
+		}
+	}
+}
+
+func TestGetRefusesUnknownMode(t *testing.T) {
+	d := &daemon{}
+	for _, mode := range []string{"", "other"} {
+		if resp := d.get(peer{}, Request{Keys: []string{"k"}, Mode: mode}); !strings.Contains(resp.Error, "unknown mode") {
+			t.Errorf("mode %q: got %+v", mode, resp)
+		}
+	}
+}
+
+func TestLoadStateMigratesExposures(t *testing.T) {
+	root := t.TempDir()
+	os.Mkdir(filepath.Join(root, "state"), 0o700)
+	os.WriteFile(filepath.Join(root, "state", "exposures.json"), []byte(`{"v#k":{"vault":"v","key":"k","mac":"m","requests":["r-1"]}}`), 0o600)
+	d := &daemon{root: root, exposed: map[string]*exposure{}}
+	if err := d.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.exposed) != 1 || d.exposed[exposureID("v", "k", "m")] == nil {
+		t.Fatalf("got %v", d.exposed)
 	}
 }

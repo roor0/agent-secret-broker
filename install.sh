@@ -44,7 +44,20 @@ fi
 
 sudo install -d -o root -g wheel -m 755 "$ROOT" "$ROOT/bin"
 sudo install -d -o "$SVC" -g "$SVC" -m 700 "$ROOT/key" "$ROOT/state"
-sudo install -d -o "$SVC" -g "$SVC" -m 755 "$ROOT/log" "$ROOT/run"
+sudo install -d -o "$SVC" -g "$SVC" -m 755 "$ROOT/run"
+sudo install -d -o "$SVC" -g "$SVC" -m 700 "$ROOT/log"
+# Run as the service account: it owns this directory, so a root chmod here could
+# be redirected through a symlink.
+(cd / && sudo -u "$SVC" /bin/sh -c '
+  set -e
+  /bin/chmod -N "$1"
+  /bin/chmod +a "user:$2 allow list,search,read,readattr,readextattr,readsecurity,file_inherit" "$1"
+  if [ -f "$1/access.jsonl" ]; then
+    /bin/chmod 600 "$1/access.jsonl"
+    /bin/chmod -N "$1/access.jsonl"
+    /bin/chmod +a "user:$2 allow read,readattr,readextattr,readsecurity" "$1/access.jsonl"
+  fi
+' sh "$ROOT/log" "$(id -un)")
 # Both binaries the daemon executes are root-owned copies: if it ran the
 # Homebrew sops, anything running as you could replace it and read the key.
 sudo install -o root -g wheel -m 755 "$here/agent-secret-broker" "$ROOT/bin/agent-secret-broker"
@@ -53,10 +66,18 @@ sudo install -o root -g wheel -m 755 "$(realpath "$SOPS_SRC")" "$ROOT/bin/sops"
 new_key=
 if ! sudo test -f "$ROOT/key/age.key"; then
   new_key=1
-  (cd / && sudo -u "$SVC" "$AGE_KEYGEN" -o "$ROOT/key/age.key" 2>/dev/null)
-  echo "generated the daemon's age key"
+  sudo rm -f "$ROOT/recipient.txt"
 fi
-(cd / && sudo -u "$SVC" "$AGE_KEYGEN" -y "$ROOT/key/age.key") | sudo tee "$ROOT/recipient.txt" >/dev/null
+# Skipped once the recipient is known: an upgrade must not give a user-supplied
+# age-keygen access to the existing key.
+if [[ ! -s "$ROOT/recipient.txt" ]]; then
+  sudo install -o root -g wheel -m 755 "$(realpath "$AGE_KEYGEN")" "$ROOT/bin/age-keygen"
+  if [[ -n "$new_key" ]]; then
+    (cd / && sudo -u "$SVC" "$ROOT/bin/age-keygen" -o "$ROOT/key/age.key" 2>/dev/null)
+    echo "generated the daemon's age key"
+  fi
+  (cd / && sudo -u "$SVC" "$ROOT/bin/age-keygen" -y "$ROOT/key/age.key") | sudo tee "$ROOT/recipient.txt" >/dev/null
+fi
 sudo chmod 644 "$ROOT/recipient.txt"
 
 printf '{\n  "allowed_uids": [%s],\n  "sops": "%s/bin/sops",\n  "request_idle_hours": 12\n}\n' "$me_uid" "$ROOT" \

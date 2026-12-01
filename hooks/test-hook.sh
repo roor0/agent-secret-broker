@@ -27,6 +27,22 @@ deny	bin/vault-helper show
 deny	cd repo && ./bin/vault-helper export -- foo
 deny	true & bin/vault-helper show
 deny	op read "op://Private/master key/private key"
+deny	env sops -d x.yaml
+deny	env -u FOO BAR=1 sops -d x.yaml
+deny	rtk sops -d x.yaml
+deny	rtk proxy sops -d x.yaml
+deny	sudo -u bob sops -d x.yaml
+deny	/usr/bin/env sops -d x.yaml
+deny	echo x.yaml | xargs -n 1 sops -d
+deny	bash -c "sops -d x.yaml"
+deny	bash -c "sops x.yaml -d"
+deny	/bin/zsh -lc 'FOO=1 sops decrypt x.yaml'
+deny	rtk proxy bash -c "cd repo && sops -d x.yaml"
+deny	env bin/vault-helper show
+allow	rtk git commit -m "sops -d is blocked now"
+allow	rtk proxy grep -n "sops -d" README.md
+allow	bash -c "echo hello"
+allow	env FOO=1 sops updatekeys x.yaml
 allow	echo "never bin/vault-helper show" >> MEMORY.md
 allow	git commit -m "sops -d is blocked now"
 allow	agent-secret-broker exec CF=cloudflare.x -- wrangler deploy
