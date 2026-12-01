@@ -15,12 +15,20 @@ cmd="$(jq -r '.tool_input.command // empty')"
 # commit messages and PR bodies uses backticks constantly.
 assign='[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*'
 dir='([^[:space:];&|]*/)?'
-opts='([[:space:]]+(-[ugCnPIL][[:space:]]+[^[:space:]]+|-[^[:space:]]*))*'
-wrapper="${dir}(sudo|exec|command|env|nohup|time|nice|xargs|rtk([[:space:]]+proxy)?)$opts"
-shell_c="(^|[[:space:];&|(/])(ba|z|da|k)?sh[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[a-z]*c[[:space:]]+[\"']?"
-at_cmd="(^|[;&|(]|\\\$\\(|$shell_c)[[:space:]]*(($assign|$wrapper)[[:space:]]+)*$dir"
+sp='[[:space:]]+' arg='[[:space:]]+[^[:space:]]+' flag='-[^[:space:]]*'
+wrapper="${dir}(sudo($sp(-[ugCDhpRrTtU]$arg|$flag))*"
+wrapper+="|env($sp(-[uCP]$arg|$flag))*"
+wrapper+="|xargs($sp(-[adEIJLnPRs]$arg|$flag))*"
+wrapper+="|nice($sp(-n$arg|$flag))*"
+wrapper+="|timeout($sp(-[ks]$arg|$flag))*$arg"
+wrapper+="|(exec|command|nohup|time)($sp$flag)*"
+wrapper+="|rtk(${sp}proxy)?)"
+prefixes="(($assign|$wrapper)$sp)*$dir"
+shell="((ba|z|da|k)?sh$sp(([-+][oO]|--rcfile|--init-file)$arg$sp|$flag$sp)*-[A-Za-z]*c$sp|env$sp($flag$sp)*-S[[:space:]]*|eval$sp)"
+at_cmd="(^|[;&|(]|\\\$\\()[[:space:]]*$prefixes($shell\\\$?[\\\\]?[\"']?[[:space:]]*$prefixes)*"
+decrypt='(-d|--decrypt|decrypt|edit|exec-env|exec-file)'
 reason=""
-if grep -qE "${at_cmd}sops[[:space:]]+([^;&|]*[[:space:]])?(-d|--decrypt|decrypt|edit|exec-env|exec-file)([[:space:]\"')]|$)" <<<"$cmd"; then
+if grep -qE "${at_cmd}sops$sp(([^;&|]*[[:space:]])?$decrypt([[:space:]]|\$)|([^;&|)]*[[:space:]])?$decrypt[\"')\\\\])" <<<"$cmd"; then
   reason="sops decrypt prints every secret in the vault"
 elif grep -qE '\$\{?SOPS_AGE_KEY|/Library/AgentSecretBroker/(key|state)|sops/age/keys\.txt' <<<"$cmd"; then
   reason="that touches a master decryption key"

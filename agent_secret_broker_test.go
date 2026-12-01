@@ -134,3 +134,69 @@ func TestLoadStateMigratesExposures(t *testing.T) {
 		t.Fatalf("got %v", d.exposed)
 	}
 }
+
+func testDaemon(t *testing.T) *daemon {
+	t.Helper()
+	root := t.TempDir()
+	for _, dir := range []string{"state", "log"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sops := filepath.Join(root, "sops")
+	if err := os.WriteFile(sops, []byte("#!/bin/sh\nfor f; do :; done\nexec /bin/cat \"$f\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &daemon{root: root, cfg: daemonConfig{Sops: sops, RequestIdleHours: 1}, requests: map[string]*openRequest{}, exposed: map[string]*exposure{}}
+}
+
+func TestExposureLifecycle(t *testing.T) {
+	d := testDaemon(t)
+	if err := d.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	old, rotated := `{"k":"value-one"}`, `{"k":"value-two"}`
+	read := func(doc, mode string) {
+		t.Helper()
+		if r := d.get(peer{}, Request{Vault: "v", Ciphertext: doc, Keys: []string{"k"}, Mode: mode, Reason: "testing exposure"}); !r.OK {
+			t.Fatal(r.Error)
+		}
+	}
+	check := func(vault, doc string, exposed, stale int) {
+		t.Helper()
+		r := d.checkExposed(peer{}, Request{Vault: vault, Ciphertext: doc})
+		if !r.OK || len(r.Exposed) != exposed || len(r.NotCurrent) != stale {
+			t.Fatalf("got %+v, want %d exposed and %d stale", r, exposed, stale)
+		}
+	}
+	read(old, "exec")
+	check("v", old, 0, 0)
+	read(old, "print")
+	check("v", old, 1, 0)
+	check("elsewhere", old, 1, 0)
+	check("v", rotated, 0, 1)
+	check("elsewhere", rotated, 0, 0)
+	check("v", `{"other":"x"}`, 0, 1)
+	d.exposed = map[string]*exposure{}
+	if err := d.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	check("v", old, 1, 0)
+	read(rotated, "print")
+	check("v", old, 1, 0)
+	check("v", rotated, 1, 0)
+}
+
+func TestLoadStateSetsAsideCorruptExposures(t *testing.T) {
+	for _, body := range []string{"", "{broken"} {
+		d := testDaemon(t)
+		f := filepath.Join(d.root, "state", "exposures.json")
+		os.WriteFile(f, []byte(body), 0o600)
+		if err := d.loadState(); err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if saved, _ := filepath.Glob(f + ".corrupt-*"); len(saved) != 1 {
+			t.Errorf("%q: the bad file should be kept, got %v", body, saved)
+		}
+	}
+}

@@ -124,7 +124,7 @@ agent-secret-broker exposed
 
 The access log is stored at `/Library/AgentSecretBroker/log/access.jsonl`. It is owned by the service account and has mode `0600`. The installer keeps its directory private and grants your account read access through an ACL. `exec` records the full command line, so never put a literal secret in one.
 
-The daemon verifies the connecting system UID. It also records whether the supplied Claude PID is an ancestor of the calling process. Everything else is client-reported and not independently authenticated: account, session, repository, branch, pull request, vault path, command, and whether a value was printed or passed to `exec`. A caller that talks to the socket directly can misstate any of it, including reporting `exec` to avoid an exposure record. `exposed` matches printed values by key and value, so a misstated vault path does not hide one.
+The daemon verifies the connecting system UID. It also records whether the supplied Claude PID is an ancestor of the calling process. Everything else is client-reported and not independently authenticated: account, session, repository, branch, pull request, vault path, command, and whether a value was printed or passed to `exec`. A caller that talks to the socket directly can misstate any of it, including reporting `exec` to avoid an exposure record. `exposed` matches printed values by key and value, so a misstated vault path does not hide one. Exposure records, which hold keyed hashes and not values, are kept indefinitely. Upgrade the CLI and daemon together: an older build misreports these records and can delete them.
 
 ## Claude Code hook
 

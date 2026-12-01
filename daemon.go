@@ -112,10 +112,16 @@ func (d *daemon) loadState() error {
 		return err
 	}
 	d.macKey = k
-	if b, err := os.ReadFile(filepath.Join(state, "exposures.json")); err == nil {
+	exposuresFile := filepath.Join(state, "exposures.json")
+	if b, err := os.ReadFile(exposuresFile); err == nil {
 		var saved map[string]*exposure
 		if err := json.Unmarshal(b, &saved); err != nil {
-			return fmt.Errorf("exposures.json: %v", err)
+			bad := fmt.Sprintf("%s.corrupt-%d", exposuresFile, time.Now().UnixNano())
+			if err := os.Rename(exposuresFile, bad); err != nil {
+				return err
+			}
+			log.Printf("exposures.json unreadable (%v); kept as %s, starting with no records", err, bad)
+			saved = nil
 		}
 		// Files written before 2026-12 are keyed by vault and key alone.
 		for _, e := range saved {
@@ -136,10 +142,29 @@ func exposureID(vault, key, mac string) string {
 
 func (d *daemon) saveExposures() {
 	b, _ := json.MarshalIndent(d.exposed, "", "  ")
-	tmp := filepath.Join(d.root, "state", "exposures.json.tmp")
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, filepath.Join(d.root, "state", "exposures.json"))
+	path := filepath.Join(d.root, "state", "exposures.json")
+	if err := writeSynced(path, b); err != nil {
+		log.Printf("saving exposures failed: %v", err)
 	}
+}
+
+// writeSynced syncs before renaming, so a crash cannot leave an empty file.
+func writeSynced(path string, b []byte) error {
+	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 func peerOf(c *net.UnixConn) (peer, error) {

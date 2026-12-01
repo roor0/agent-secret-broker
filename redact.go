@@ -21,6 +21,7 @@ type redactor struct {
 	out     io.Writer
 	secrets []secret
 	buf     []byte
+	first   [256]bool
 	covered int // leading bytes of buf whose mask is already written
 }
 
@@ -30,6 +31,7 @@ func newRedactor(out io.Writer, values map[string]string) *redactor {
 		if len(v) < minRedactLen {
 			continue
 		}
+		r.first[v[0]] = true
 		r.secrets = append(r.secrets, secret{[]byte(v), []byte("***" + k + "***")})
 	}
 	sort.Slice(r.secrets, func(i, j int) bool {
@@ -58,6 +60,17 @@ func (r *redactor) emit(end int) error {
 	var out []byte
 	covered := r.covered
 	for i := 0; i < end; i++ {
+		if !r.first[r.buf[i]] {
+			if i >= covered {
+				j := i + 1
+				for j < end && !r.first[r.buf[j]] {
+					j++
+				}
+				out = append(out, r.buf[i:j]...)
+				i = j - 1
+			}
+			continue
+		}
 		for _, s := range r.secrets {
 			if !bytes.HasPrefix(r.buf[i:], s.value) {
 				continue
