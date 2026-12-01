@@ -27,6 +27,43 @@ deny	bin/vault-helper show
 deny	cd repo && ./bin/vault-helper export -- foo
 deny	true & bin/vault-helper show
 deny	op read "op://Private/master key/private key"
+deny	env sops -d x.yaml
+deny	env -u FOO BAR=1 sops -d x.yaml
+deny	rtk sops -d x.yaml
+deny	rtk proxy sops -d x.yaml
+deny	sudo -u bob sops -d x.yaml
+deny	/usr/bin/env sops -d x.yaml
+deny	echo x.yaml | xargs -n 1 sops -d
+deny	bash -c "sops -d x.yaml"
+deny	bash -c "sops x.yaml -d"
+deny	/bin/zsh -lc 'FOO=1 sops decrypt x.yaml'
+deny	rtk proxy bash -c "cd repo && sops -d x.yaml"
+deny	env bin/vault-helper show
+deny	sudo -D /tmp sops -d x.yaml
+deny	sudo -p prompt sops -d x.yaml
+deny	sudo -h host -T 5 sops -d x.yaml
+deny	xargs -a list sops -d
+deny	xargs -d , sops -d
+deny	xargs -J % sops -d %
+deny	xargs -s 100 -E eof sops -d
+deny	bash -o pipefail -c "sops -d x.yaml"
+deny	bash -O extglob -c "sops -d x.yaml"
+deny	bash --rcfile /dev/null -c "sops -d x.yaml"
+deny	bash -c $'sops -d x.yaml'
+deny	sh -c "sh -c 'sops -d x.yaml'"
+deny	env -S 'sops -d x.yaml'
+deny	eval "sops -d x.yaml"
+deny	timeout 5 sops -d x.yaml
+deny	bash -c "sops x.yaml -d"
+allow	git commit -m "Block bash -c 'sops -d' too"
+allow	rtk git commit -m "fix: sh -c 'sops -d'"
+allow	gh pr create --body "Catches bash -c 'sops -d'"
+allow	echo "see: bash -c 'sops -d x'" >> notes.md
+allow	echo "$(sops --version) -d"
+allow	rtk git commit -m "sops -d is blocked now"
+allow	rtk proxy grep -n "sops -d" README.md
+allow	bash -c "echo hello"
+allow	env FOO=1 sops updatekeys x.yaml
 allow	echo "never bin/vault-helper show" >> MEMORY.md
 allow	git commit -m "sops -d is blocked now"
 allow	agent-secret-broker exec CF=cloudflare.x -- wrangler deploy

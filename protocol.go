@@ -58,7 +58,7 @@ type Response struct {
 	NewRequest bool              `json:"new_request,omitempty"`
 	Values     map[string]string `json:"values,omitempty"`
 	Exposed    []ExposedEntry    `json:"exposed,omitempty"`
-	Rotated    []string          `json:"rotated,omitempty"`
+	NotCurrent []string          `json:"not_current,omitempty"`
 	Recipient  string            `json:"recipient,omitempty"`
 	Ciphertext string            `json:"ciphertext,omitempty"`
 }

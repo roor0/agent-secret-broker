@@ -405,14 +405,14 @@ func cmdExposed(args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, k := range resp.Rotated {
-		fmt.Printf("rotated since exposure, cleared: %s\n", k)
+	for _, k := range resp.NotCurrent {
+		fmt.Printf("exposed value not in this vault version: %s\n", k)
 	}
 	if len(resp.Exposed) == 0 {
-		fmt.Println("no keys in this vault have been printed since their last rotation")
+		fmt.Println("no values in this vault version are recorded as printed")
 		return nil
 	}
-	fmt.Println("printed to a transcript and not rotated since:")
+	fmt.Println("printed to a transcript, and still the value in this vault version:")
 	for _, e := range resp.Exposed {
 		fmt.Printf("  %-40s first %s  requests %s\n", e.Key, e.FirstExposed.Local().Format("2006-01-02 15:04"), strings.Join(e.Requests, ","))
 	}

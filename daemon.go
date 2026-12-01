@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,18 +112,59 @@ func (d *daemon) loadState() error {
 		return err
 	}
 	d.macKey = k
-	if b, err := os.ReadFile(filepath.Join(state, "exposures.json")); err == nil {
-		json.Unmarshal(b, &d.exposed)
+	exposuresFile := filepath.Join(state, "exposures.json")
+	if b, err := os.ReadFile(exposuresFile); err == nil {
+		var saved map[string]*exposure
+		if err := json.Unmarshal(b, &saved); err != nil {
+			bad := fmt.Sprintf("%s.corrupt-%d", exposuresFile, time.Now().UnixNano())
+			if err := os.Rename(exposuresFile, bad); err != nil {
+				return err
+			}
+			log.Printf("exposures.json unreadable (%v); kept as %s, starting with no records", err, bad)
+			saved = nil
+		}
+		// Files written before 2026-12 are keyed by vault and key alone.
+		for _, e := range saved {
+			if e == nil {
+				continue
+			}
+			d.exposed[exposureID(e.Vault, e.Key, e.MAC)] = e
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }
 
+func exposureID(vault, key, mac string) string {
+	return vault + "#" + key + "#" + mac
+}
+
 func (d *daemon) saveExposures() {
 	b, _ := json.MarshalIndent(d.exposed, "", "  ")
-	tmp := filepath.Join(d.root, "state", "exposures.json.tmp")
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, filepath.Join(d.root, "state", "exposures.json"))
+	path := filepath.Join(d.root, "state", "exposures.json")
+	if err := writeSynced(path, b); err != nil {
+		log.Printf("saving exposures failed: %v", err)
 	}
+}
+
+// writeSynced syncs before renaming, so a crash cannot leave an empty file.
+func writeSynced(path string, b []byte) error {
+	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 func peerOf(c *net.UnixConn) (peer, error) {
@@ -285,7 +327,10 @@ func (d *daemon) get(p peer, req Request) Response {
 	if len(req.Keys) == 0 {
 		return Response{Error: "no key named"}
 	}
-	if req.Mode != "exec" && len(req.Keys) != 1 {
+	if req.Mode != "exec" && req.Mode != "print" {
+		return Response{Error: fmt.Sprintf("unknown mode %q", req.Mode)}
+	}
+	if req.Mode == "print" && len(req.Keys) != 1 {
 		return Response{Error: "printing is one key per call; use exec to inject several"}
 	}
 	d.mu.Lock()
@@ -318,10 +363,10 @@ func (d *daemon) get(p peer, req Request) Response {
 			d.logEvent(map[string]any{"event": "use", "request": r.ID, "vault": req.Vault, "key": k, "mode": req.Mode, "cmd": req.Cmd})
 		}
 		if req.Mode == "print" {
-			id := req.Vault + "#" + k
 			mac := d.mac(v)
+			id := exposureID(req.Vault, k, mac)
 			e := d.exposed[id]
-			if e == nil || e.MAC != mac {
+			if e == nil {
 				e = &exposure{Vault: req.Vault, Key: k, MAC: mac, FirstExposed: time.Now()}
 				d.exposed[id] = e
 			}
@@ -402,25 +447,46 @@ func (d *daemon) checkExposed(p peer, req Request) Response {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var out []ExposedEntry
-	var rotated []string
-	for id, e := range d.exposed {
-		if e.Vault != req.Vault {
-			continue
-		}
+	found := map[string]*ExposedEntry{}
+	stale := map[string]bool{}
+	for _, e := range d.exposed {
 		v, err := lookupLeaf(doc, e.Key)
 		if err != nil || d.mac(v) != e.MAC {
-			rotated = append(rotated, e.Key)
-			delete(d.exposed, id)
-			d.logEvent(map[string]any{"event": "rotated", "vault": e.Vault, "key": e.Key})
+			// Not proof of rotation: the caller may have sent another branch's
+			// vault, so the record must survive.
+			if e.Vault == req.Vault {
+				stale[e.Key] = true
+			}
 			continue
 		}
-		out = append(out, ExposedEntry{Vault: e.Vault, Key: e.Key, FirstExposed: e.FirstExposed, Requests: e.Requests})
+		// Matched by value, not vault: the vault path is only the client's claim.
+		x := found[e.Key]
+		if x == nil {
+			x = &ExposedEntry{Vault: req.Vault, Key: e.Key, FirstExposed: e.FirstExposed}
+			found[e.Key] = x
+		}
+		if e.FirstExposed.Before(x.FirstExposed) {
+			x.FirstExposed = e.FirstExposed
+		}
+		for _, id := range e.Requests {
+			if !contains(x.Requests, id) {
+				x.Requests = append(x.Requests, id)
+			}
+		}
 	}
-	if len(rotated) > 0 {
-		d.saveExposures()
+	resp := Response{OK: true}
+	for _, x := range found {
+		sort.Strings(x.Requests)
+		resp.Exposed = append(resp.Exposed, *x)
 	}
-	return Response{OK: true, Exposed: out, Rotated: rotated}
+	sort.Slice(resp.Exposed, func(i, j int) bool { return resp.Exposed[i].Key < resp.Exposed[j].Key })
+	for k := range stale {
+		if found[k] == nil {
+			resp.NotCurrent = append(resp.NotCurrent, k)
+		}
+	}
+	sort.Strings(resp.NotCurrent)
+	return resp
 }
 
 func (d *daemon) mac(v string) string {
@@ -494,7 +560,7 @@ func (d *daemon) sops(stdin io.Reader, args ...string) (string, error) {
 func (d *daemon) logEvent(ev map[string]any) {
 	ev["ts"] = time.Now().Format(time.RFC3339)
 	b, _ := json.Marshal(ev)
-	f, err := os.OpenFile(filepath.Join(d.root, "log", "access.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(filepath.Join(d.root, "log", "access.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		log.Printf("log write failed: %v", err)
 		return

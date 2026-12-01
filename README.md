@@ -19,7 +19,7 @@ Built for macOS and integrated with Claude Code. Other agents and scripts can us
 - **Explain access once per task context.** The first read in a session, repository, and branch requires a reason. Later reads reuse that reason until the context changes or is idle for 12 hours.
 - **Pass secrets to tools.** `exec` injects selected values into a child process’s environment and redacts matching values from its stdout and stderr.
 - **Keep an access record.** Record the reason, keys used, execution mode, and available agent, repository, branch, and pull request context. Repeated uses of the same key in the same mode are recorded once per request.
-- **Track explicit exposure.** `get` prints one value and marks it exposed. `exposed` tracks printed secrets until their values change or are removed.
+- **Track explicit exposure.** `get` prints one value and marks it exposed. `exposed` lists printed secrets whose values are still in the vault version you check. Records are kept, so a printed value that comes back is listed again.
 - **Make setting secrets straightforward.** `set` accepts hidden terminal input or piped stdin and updates the encrypted vault through the daemon. Writes do not require a reason.
 
 ## How it works
@@ -122,9 +122,9 @@ agent-secret-broker log --key github.deploy_token --json
 agent-secret-broker exposed
 ```
 
-The access log is stored at `/Library/AgentSecretBroker/log/access.jsonl`. It is owned by the service account and readable by your account.
+The access log is stored at `/Library/AgentSecretBroker/log/access.jsonl`. It is owned by the service account and has mode `0600`. The installer keeps its directory private and grants your account read access through an ACL. `exec` records the full command line, so never put a literal secret in one.
 
-The daemon verifies the connecting system UID. It also records whether the supplied Claude PID is an ancestor of the calling process. Account, session, repository, branch, and pull request metadata are client-reported context, not independently authenticated identities.
+The daemon verifies the connecting system UID. It also records whether the supplied Claude PID is an ancestor of the calling process. Everything else is client-reported and not independently authenticated: account, session, repository, branch, pull request, vault path, command, and whether a value was printed or passed to `exec`. A caller that talks to the socket directly can misstate any of it, including reporting `exec` to avoid an exposure record. `exposed` matches printed values by key and value, so a misstated vault path does not hide one. Exposure records, which hold keyed hashes and not values, are kept indefinitely. Upgrade the CLI and daemon together: an older build misreports these records and can delete them.
 
 ## Claude Code hook
 
@@ -159,9 +159,9 @@ op[[:space:]]+read[^;&|]*age key	that reads the age private key
 
 ## Security boundaries
 
-This broker reduces accidental exposure and records access; it does not prevent an authorized agent from deliberately revealing a secret it can fetch. `get` intentionally prints values. With `exec`, the child process receives the values and can write them to files or send them elsewhere. Output masking matches literal values of at least four bytes; transformed values are not covered.
+This broker reduces accidental exposure and records access; it does not prevent an authorized agent from deliberately revealing a secret it can fetch. `get` intentionally prints values. With `exec`, the child process receives the values and can write them to files or send them elsewhere. Output masking matches literal values of at least four bytes; transformed values, and values split between stdout and stderr, are not covered.
 
-The account separation protects the daemon’s key from ordinary user processes. Passwordless sudo or access to another recipient’s private key can bypass that boundary. Keep your own age key outside the agent’s reach if the broker must be its only decryption route. The optional shell hook is an additional guard against common bypass commands.
+The account separation protects the daemon’s key from ordinary user processes. Passwordless sudo or access to another recipient’s private key can bypass that boundary. Keep your own age key outside the agent’s reach if the broker must be its only decryption route. Installing or upgrading trusts your checkout, Go toolchain, and `sops`; `age-keygen` runs against the daemon’s key only when the key is created or its recipient file is missing, from a root-owned copy. The optional shell hook is an additional guard against common bypass commands.
 
 Reasons are recorded explanations, not policy approvals. Access logging is best effort: a log write failure is reported in the daemon log but does not block secret access.
 

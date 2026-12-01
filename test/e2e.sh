@@ -52,9 +52,16 @@ set +e; "$bin" exec span -- sh -c 'exit 7'; rc=$?; set -e
 [[ "$("$bin" get span 2>/dev/null)" == span-token-xyz ]] || fail "get value"
 "$bin" exposed | grep -q "^  span " || fail "span should be exposed"
 
+cp secrets/secrets.yaml "$work/before.yaml"
 printf 'span-token-rotated\n' | "$bin" set span 2>/dev/null
 grep -q "span-token-rotated" "$repo/secrets/secrets.yaml" && fail "set wrote plaintext"
-"$bin" exposed | grep -q "rotated since exposure, cleared: span" || fail "rotation detection"
+"$bin" exposed | grep -q "not in this vault version: span" || fail "rotation detection"
+cp secrets/secrets.yaml "$work/rotated.yaml"
+cp "$work/before.yaml" secrets/secrets.yaml
+"$bin" exposed | grep -q "^  span " || fail "restoring the printed value should show it as exposed again"
+cp secrets/secrets.yaml secrets/copy.yaml
+"$bin" exposed --vault secrets/copy.yaml | grep -q "^  span " || fail "exposure should not depend on the claimed vault path"
+cp "$work/rotated.yaml" secrets/secrets.yaml
 
 printf 'new-esphome-key' | "$bin" set esphome.fan.api_key 2>/dev/null
 "$bin" keys esphome | grep -qx esphome.fan.api_key || fail "set should create a new key"
@@ -70,5 +77,6 @@ export CLAUDE_CODE_SESSION_ID=test-session-2
 printf 'no-reason-value' | "$bin" set span 2>/dev/null || fail "set should not need a reason"
 "$bin" exec span -- true 2>/dev/null && fail "a reasonless set must not open a request for reads"
 
+[[ "$(/usr/bin/stat -f %Lp "$root/log/access.jsonl")" == 600 ]] || fail "access log must be private"
 "$bin" log
 echo "e2e OK"

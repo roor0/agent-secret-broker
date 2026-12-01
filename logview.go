@@ -72,6 +72,9 @@ func cmdLog(args []string) error {
 	}
 	path := filepath.Join(rootDir(), "log", "access.jsonl")
 	f, err := os.Open(path)
+	if os.IsPermission(err) {
+		return fmt.Errorf("%w; only the account that last ran install.sh can read the log", err)
+	}
 	if err != nil {
 		return err
 	}

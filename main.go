@@ -14,7 +14,7 @@ const usage = `agent-secret-broker — one-key-at-a-time secrets for agents, wit
   agent-secret-broker get <key> [--reason "..."]             print one value (recorded as exposed)
   agent-secret-broker set <key>                              add or change one secret; prompts
                                                        with input hidden, or reads stdin
-  agent-secret-broker exposed                                printed keys not rotated since
+  agent-secret-broker exposed                                printed keys whose value is still in the vault
   agent-secret-broker log [-n N] [--key K] [--session ID] [--since 24h] [--json]
   agent-secret-broker status
 

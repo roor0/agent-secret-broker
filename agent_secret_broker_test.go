@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,6 +85,118 @@ func TestRepoSlug(t *testing.T) {
 	} {
 		if got := repoSlug(in); got != want {
 			t.Errorf("%s: got %q want %q", in, got, want)
+		}
+	}
+}
+
+func TestRedactorOverlappingSecrets(t *testing.T) {
+	values := map[string]string{"short": "tok-", "long": "tok-SUPER", "overlap": "PERSONAL", "repeat": "aaaa"}
+	for in, want := range map[string]string{
+		"x tok-SUPER y":    "x ***long*** y",
+		"x tok-other y":    "x ***short***other y",
+		"x tok-SUPERSONAL": "x ***long***",
+		"aaaaaa b":         "***repeat*** b",
+		"tok-SUPE":         "***short***SUPE",
+		"tok-tok-":         "***short******short***",
+	} {
+		for size := 1; size <= len(in); size++ {
+			var out bytes.Buffer
+			r := newRedactor(&out, values)
+			for i := 0; i < len(in); i += size {
+				r.Write([]byte(in[i:min(i+size, len(in))]))
+			}
+			r.Flush()
+			if out.String() != want {
+				t.Errorf("%q in chunks of %d: got %q want %q", in, size, out.String(), want)
+			}
+		}
+	}
+}
+
+func TestGetRefusesUnknownMode(t *testing.T) {
+	d := &daemon{}
+	for _, mode := range []string{"", "other"} {
+		if resp := d.get(peer{}, Request{Keys: []string{"k"}, Mode: mode}); !strings.Contains(resp.Error, "unknown mode") {
+			t.Errorf("mode %q: got %+v", mode, resp)
+		}
+	}
+}
+
+func TestLoadStateMigratesExposures(t *testing.T) {
+	root := t.TempDir()
+	os.Mkdir(filepath.Join(root, "state"), 0o700)
+	os.WriteFile(filepath.Join(root, "state", "exposures.json"), []byte(`{"v#k":{"vault":"v","key":"k","mac":"m","requests":["r-1"]}}`), 0o600)
+	d := &daemon{root: root, exposed: map[string]*exposure{}}
+	if err := d.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.exposed) != 1 || d.exposed[exposureID("v", "k", "m")] == nil {
+		t.Fatalf("got %v", d.exposed)
+	}
+}
+
+func testDaemon(t *testing.T) *daemon {
+	t.Helper()
+	root := t.TempDir()
+	for _, dir := range []string{"state", "log"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sops := filepath.Join(root, "sops")
+	if err := os.WriteFile(sops, []byte("#!/bin/sh\nfor f; do :; done\nexec /bin/cat \"$f\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &daemon{root: root, cfg: daemonConfig{Sops: sops, RequestIdleHours: 1}, requests: map[string]*openRequest{}, exposed: map[string]*exposure{}}
+}
+
+func TestExposureLifecycle(t *testing.T) {
+	d := testDaemon(t)
+	if err := d.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	old, rotated := `{"k":"value-one"}`, `{"k":"value-two"}`
+	read := func(doc, mode string) {
+		t.Helper()
+		if r := d.get(peer{}, Request{Vault: "v", Ciphertext: doc, Keys: []string{"k"}, Mode: mode, Reason: "testing exposure"}); !r.OK {
+			t.Fatal(r.Error)
+		}
+	}
+	check := func(vault, doc string, exposed, stale int) {
+		t.Helper()
+		r := d.checkExposed(peer{}, Request{Vault: vault, Ciphertext: doc})
+		if !r.OK || len(r.Exposed) != exposed || len(r.NotCurrent) != stale {
+			t.Fatalf("got %+v, want %d exposed and %d stale", r, exposed, stale)
+		}
+	}
+	read(old, "exec")
+	check("v", old, 0, 0)
+	read(old, "print")
+	check("v", old, 1, 0)
+	check("elsewhere", old, 1, 0)
+	check("v", rotated, 0, 1)
+	check("elsewhere", rotated, 0, 0)
+	check("v", `{"other":"x"}`, 0, 1)
+	d.exposed = map[string]*exposure{}
+	if err := d.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	check("v", old, 1, 0)
+	read(rotated, "print")
+	check("v", old, 1, 0)
+	check("v", rotated, 1, 0)
+}
+
+func TestLoadStateSetsAsideCorruptExposures(t *testing.T) {
+	for _, body := range []string{"", "{broken"} {
+		d := testDaemon(t)
+		f := filepath.Join(d.root, "state", "exposures.json")
+		os.WriteFile(f, []byte(body), 0o600)
+		if err := d.loadState(); err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if saved, _ := filepath.Glob(f + ".corrupt-*"); len(saved) != 1 {
+			t.Errorf("%q: the bad file should be kept, got %v", body, saved)
 		}
 	}
 }
