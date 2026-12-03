@@ -23,8 +23,6 @@ deny	sops --input-type yaml -d a.yaml
 deny	echo $SOPS_AGE_KEY
 deny	cat ~/.config/sops/age/keys.txt
 deny	sudo cat /Library/AgentSecretBroker/key/age.key
-deny	cat /Library/AgentSecrets/key/age.key
-allow	agent-secrets exec CF=cloudflare.x -- wrangler deploy
 deny	bin/vault-helper show
 deny	cd repo && ./bin/vault-helper export -- foo
 deny	true & bin/vault-helper show

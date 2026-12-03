@@ -30,7 +30,7 @@ decrypt='(-d|--decrypt|decrypt|edit|exec-env|exec-file)'
 reason=""
 if grep -qE "${at_cmd}sops$sp(([^;&|]*[[:space:]])?$decrypt([[:space:]]|\$)|([^;&|)]*[[:space:]])?$decrypt[\"')\\\\])" <<<"$cmd"; then
   reason="sops decrypt prints every secret in the vault"
-elif grep -qE '\$\{?SOPS_AGE_KEY|/Library/(AgentSecretBroker|AgentSecrets)/(key|state)|sops/age/keys\.txt' <<<"$cmd"; then
+elif grep -qE '\$\{?SOPS_AGE_KEY|/Library/AgentSecretBroker/(key|state)|sops/age/keys\.txt' <<<"$cmd"; then
   reason="that touches a master decryption key"
 fi
 
@@ -53,9 +53,5 @@ if [[ -z "$reason" && -f "$rules" ]]; then
 fi
 [[ -z "$reason" ]] && exit 0
 
-# The predecessor CLI, agent-secrets, takes the same subcommands; name whichever is installed.
-cli=agent-secret-broker
-command -v agent-secret-broker >/dev/null 2>&1 || ! command -v agent-secrets >/dev/null 2>&1 || cli=agent-secrets
-
-jq -n --arg r "Blocked: $reason. Use $cli instead: \`$cli keys\` to find the key name, then \`$cli exec VAR=<key> --reason \"<why>\" -- <cmd>\` (or \`$cli get <key> --reason ...\` if you must see it, which marks it for rotation)." \
+jq -n --arg r "Blocked: $reason. Use agent-secret-broker instead: \`agent-secret-broker keys\` to find the key name, then \`agent-secret-broker exec VAR=<key> --reason \"<why>\" -- <cmd>\` (or \`agent-secret-broker get <key> --reason ...\` if you must see it, which marks it for rotation)." \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
